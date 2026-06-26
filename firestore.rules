@@ -1,0 +1,139 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity validation helpers
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'username', 'usernameLower', 'email', 'status', 'lastSeen', 'avatarColor', 'avatarLetter', 'createdAt', 'updatedAt'])
+        && data.keys().size() == 10
+        && data.uid is string && data.uid.size() <= 128
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 20
+        && data.username.matches('^[a-zA-Z0-9_]+$')
+        && data.usernameLower is string
+        && data.email is string
+        && data.avatarLetter is string
+        && data.status is string && (data.status == 'online' || data.status == 'offline')
+        && data.avatarColor is string && data.avatarColor.size() <= 30
+        && data.createdAt is string
+        && data.updatedAt is string;
+    }
+
+    function isValidChat(data) {
+      return data.keys().hasAll(['participantIds', 'typing', 'createdAt'])
+        && (data.keys().size() == 3 || data.keys().size() == 4) // typing, participantIds, createdAt, and optional lastMessage
+        && data.participantIds is list
+        && data.participantIds.size() == 2
+        && data.participantIds[0] is string
+        && data.participantIds[1] is string
+        && data.typing is map
+        && data.createdAt is string;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['text', 'senderId', 'receiverId', 'timestamp', 'seen', 'createdAt'])
+        && data.keys().size() == 6
+        && data.text is string && data.text.size() <= 2000
+        && data.senderId is string && data.senderId.size() <= 128
+        && data.receiverId is string && data.receiverId.size() <= 128
+        && data.seen is bool
+        && data.createdAt is string;
+    }
+
+    // --- COLLECTION RULES ---
+
+    // USERS collection
+    match /users/{userId} {
+      allow read: if true;
+      
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming());
+        
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && (
+          // Action 1: Status / Presence Update
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastSeen', 'updatedAt']) ||
+          // Action 2: Username / Profile settings update
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'avatarLetter', 'avatarColor', 'updatedAt'])
+        );
+    }
+
+    // CHATS collection
+    match /chats/{chatId} {
+      // Helper to verify user is a participant of the chat
+      function isParticipant() {
+        return isSignedIn() && (resource == null || resource.data.participantIds.hasAny([request.auth.uid]));
+      }
+
+      function isIncomingParticipant(data) {
+        return isSignedIn() && data.participantIds.hasAny([request.auth.uid]);
+      }
+
+      allow read: if isParticipant();
+      
+      allow create: if isSignedIn()
+        && isValidId(chatId)
+        && isValidChat(incoming())
+        && isIncomingParticipant(incoming());
+
+      allow update: if isParticipant()
+        && isValidId(chatId)
+        // Ensure typing indicator or lastMessage is the only thing changed
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['typing']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage'])
+        );
+
+      // MESSAGES subcollection inside CHATS
+      match /messages/{messageId} {
+        // Master Gate: fetch parent chat to check participation
+        function isParentChatParticipant() {
+          return isSignedIn() && get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds.hasAny([request.auth.uid]);
+        }
+
+        allow read: if isParentChatParticipant();
+        
+        allow create: if isParentChatParticipant()
+          && isValidId(messageId)
+          && isValidMessage(incoming())
+          && incoming().senderId == request.auth.uid;
+
+        allow update: if isParentChatParticipant()
+          && isValidId(messageId)
+          && (
+            // Action: Mark as seen/read (only receiver of the message can do this!)
+            incoming().diff(existing()).affectedKeys().hasOnly(['seen'])
+            && existing().receiverId == request.auth.uid
+          );
+      }
+    }
+  }
+}

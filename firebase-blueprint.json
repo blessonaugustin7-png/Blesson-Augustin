@@ -1,0 +1,109 @@
+{
+  "entities": {
+    "user": {
+      "title": "User Profile",
+      "description": "User account information, including username and presence status",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Unique username chosen by the user"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["online", "offline"],
+          "description": "Real-time presence status of the user"
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp of when the user was last active"
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Hex or Tailwind color class for user avatar background"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["username", "status", "lastSeen", "avatarColor", "createdAt", "updatedAt"]
+    },
+    "chat": {
+      "title": "Chat Session",
+      "description": "Private 1-to-1 conversation metadata",
+      "type": "object",
+      "properties": {
+        "participantIds": {
+          "type": "array",
+          "description": "Array containing the two participant user IDs"
+        },
+        "typing": {
+          "type": "object",
+          "description": "Map representing typing state of participants, keyed by user ID"
+        },
+        "lastMessage": {
+          "type": "object",
+          "description": "Metadata of the last message sent in this chat"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["participantIds", "typing", "createdAt"]
+    },
+    "message": {
+      "title": "Chat Message",
+      "description": "A single private message sent within a chat",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The content of the message"
+        },
+        "senderId": {
+          "type": "string",
+          "description": "The auth UID of the sender"
+        },
+        "receiverId": {
+          "type": "string",
+          "description": "The auth UID of the receiver"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of when the message was sent"
+        },
+        "seen": {
+          "type": "boolean",
+          "description": "Whether the message has been read by the receiver"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["text", "senderId", "receiverId", "timestamp", "seen", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "user",
+      "description": "Stores user profiles keyed by their Firebase Auth UIDs"
+    },
+    "/chats/{chatId}": {
+      "schema": "chat",
+      "description": "Stores conversation metadata"
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": "message",
+      "description": "Stores individual messages inside a conversation"
+    }
+  }
+}
